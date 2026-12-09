@@ -284,7 +284,8 @@ export class SettingsModal {
 
   private async refreshTelemetry(): Promise<void> {
     try {
-      const res = await fetch('/api/session');
+      // No leading slash: resolved against the page, so it also works under a subpath.
+      const res = await fetch('api/session');
       if (res.ok) {
         const data = await res.json();
         const schedEl = this.container.querySelector('#telem-sched');

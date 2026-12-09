@@ -371,7 +371,8 @@ function initApp(): void {
   // Poll HPC Session telemetry
   const checkSessionTelemetry = async () => {
     try {
-      const res = await fetch('/api/session');
+      // No leading slash: resolved against the page, so it also works under a subpath.
+      const res = await fetch('api/session');
       if (res.ok) {
         const data = await res.json();
         if (data.native_width && data.native_height) {
