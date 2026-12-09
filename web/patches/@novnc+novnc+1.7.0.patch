@@ -2,14 +2,15 @@ diff --git a/node_modules/@novnc/novnc/core/display.js b/node_modules/@novnc/nov
 index 4efd6f4..14ac234 100644
 --- a/node_modules/@novnc/novnc/core/display.js
 +++ b/node_modules/@novnc/novnc/core/display.js
-@@ -10,10 +10,49 @@ import * as Log from './util/logging.js';
+@@ -10,10 +10,57 @@ import * as Log from './util/logging.js';
  import Base64 from "./base64.js";
  import { toSigned32bit } from './util/int.js';
  
-+// EXPERIMENT: Chromium >= 149 has a regression where MemoryCache holds
++// EXPERIMENT: Chromium 149 to 153 has a regression where MemoryCache holds
 +// strong references to data: URL resources - since a VNC stream
 +// continuously generates unique, one-shot data: JPEG URLs, this causes
-+// unbounded "Image Cache" / memory growth over a session
++// unbounded "Image Cache" / memory growth over a session. Chromium 154
++// and newer have the fix
 +// (https://issues.chromium.org/issues/545977878, novnc/noVNC#2075).
 +// Blob + createImageBitmap avoids that retention entirely (it never
 +// touches the data:/<img> resource pipeline), but JPEG decode through it
@@ -18,13 +19,20 @@ index 4efd6f4..14ac234 100644
 +// unaffected browsers/versions if true. So: only pay that cost on
 +// browsers actually affected by the Chromium bug, decided once at
 +// startup (the UA doesn't change mid-session).
++// Affected majors: the regression landed in 149 and is fixed in 154.
++const BUG_FIRST_MAJOR = 149;
++const BUG_FIXED_MAJOR = 154;
++function inBugRange(major) {
++    return major >= BUG_FIRST_MAJOR && major < BUG_FIXED_MAJOR;
++}
++
 +function detectChromiumMemoryCacheBug() {
 +    try {
 +        const brands = navigator.userAgentData && navigator.userAgentData.brands;
 +        if (brands) {
 +            for (const b of brands) {
 +                if (/Chromium|Google Chrome|Microsoft Edge/.test(b.brand)) {
-+                    return parseInt(b.version, 10) >= 149;
++                    return inBugRange(parseInt(b.version, 10));
 +                }
 +            }
 +            // Client Hints available but no Chromium-family brand present
@@ -36,7 +44,7 @@ index 4efd6f4..14ac234 100644
 +    }
 +
 +    const m = /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent);
-+    return !!m && parseInt(m[1], 10) >= 149;
++    return !!m && inBugRange(parseInt(m[1], 10));
 +}
 +
 +const USE_IMAGEBITMAP_DECODE = detectChromiumMemoryCacheBug();
@@ -52,7 +60,7 @@ index 4efd6f4..14ac234 100644
          this._renderQ = [];  // queue drawing actions for in-oder rendering
          this._flushPromise = null;
  
-@@ -367,6 +406,32 @@ export default class Display {
+@@ -367,6 +414,32 @@ export default class Display {
              return;
          }
  
@@ -85,7 +93,7 @@ index 4efd6f4..14ac234 100644
          const img = new Image();
          img.src = "data: " + mime + ";base64," + Base64.encode(arr);
  
-@@ -512,6 +577,23 @@ export default class Display {
+@@ -512,6 +585,23 @@ export default class Display {
                  case 'blit':
                      this.blitImage(a.x, a.y, a.width, a.height, a.data, 0, true);
                      break;

@@ -15,7 +15,7 @@ playback (800-2000+ JPEG rects/sec):
 - Traced to `core/display.js`'s `imageRect()`: it builds a base64 `data:`
   URI string per rect and assigns it to `new Image().src`.
 
-## Matches an open upstream report
+## Matches an upstream report
 
 [novnc/noVNC#2075](https://github.com/novnc/noVNC/issues/2075) (filed
 2026-08-05) describes the same thing: unbounded growth of Chrome's own
@@ -24,13 +24,20 @@ heap number above) on Chrome v149-151. The reporter notes noVNC's existing
 mitigation (`img.src = ""` after drawing, to let the browser free it) is 
 not enough in current Chrome.
 
-The same reporter's own follow-up investigation (their account - the
-Chromium tracker requires sign-in, so this hasn't been independently
-re-verified here) attributes it to a **Chrome 149 regression**: `MemoryCache`
-started holding strong references to `data:` URL resources, and since a
-VNC stream continuously generates unique, one-shot `data:` JPEG URLs, this
-is a worst case for that behavior. A Chromium bug was filed:
+The same reporter's own follow-up investigation attributes it to a
+**Chrome 149 regression**: `MemoryCache` started holding strong references
+to `data:` URL resources, and since a VNC stream continuously generates
+unique, one-shot `data:` JPEG URLs, this is a worst case for that behavior.
+The Chromium bug is
 [issues.chromium.org/issues/545977878](https://issues.chromium.org/issues/545977878).
+
+## Fixed in Chrome 154
+
+- The Chromium bug's status is Fixed.
+- The reporter retested with Chrome 154, which includes the second commit,
+  and confirmed the growth is gone, both in their minimal example and in a
+  real VNC session.
+- So the regression exists in Chrome 149 to 153 only.
 
 They also tried Blob-based alternatives themselves:
 
@@ -93,10 +100,14 @@ at startup whether the current browser is actually affected and only uses
   `navigator.userAgentData.brands` (User-Agent Client Hints) to identify a
   Chromium-family brand and its major version, falling back to legacy
   `navigator.userAgent` regex parsing where Client Hints aren't available.
-  Affected if Chromium-family and version >= 149 (no known fixed version
-  yet - the Chromium bug is still open).
+  Affected if Chromium-family and the major version is 149 to 153 (fixed in
+  154, see above).
 - Both `'bitmap'` (new) and `'img'` (original) render-queue action types
   coexist in `_scanRenderQ()`; `imageRect()` picks one per session based
   on the detection result.
-- Unaffected browsers (older Chromium, Firefox, Safari) pay no decode-path
-  cost at all.
+- Unaffected browsers (older Chromium, Chromium 154 and newer, Firefox,
+  Safari) pay no decode-path cost at all.
+- The patch can go once Chromium 149 to 153 is gone from the browsers users
+  run. Then `patch-package` and `web/patches/` can be dropped, and the viewer
+  uses plain noVNC. The patch is pinned to noVNC 1.7.0, so a newer noVNC
+  needs it rebased or removed.
