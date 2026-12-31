@@ -45,6 +45,8 @@ func TestParseDisplayFromVNCAddr(t *testing.T) {
 		{"127.0.0.1:5901", 1},
 		{"127.0.0.1:5910", 10},
 		{"localhost:5905", 5},
+		{"unix:/tmp/vnc-123/rfb.sock", 10},
+		{"unix:/tmp/vnc:12", 10},
 		{"invalid", 10},
 	}
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ type Server struct {
 
 	httpServer  *http.Server
 	httpsServer *http.Server
+	unixSockets []string
 }
 
 // NewServer constructs a new web VNC server.
@@ -71,8 +73,16 @@ func (s *Server) Start() error {
 
 	errChan := make(chan error, 2)
 
-	// 1. Cleartext HTTP Server (prioritized for SSH port-forwarding to localhost)
+	// 1. Cleartext HTTP Server (prioritized for SSH port-forwarding to localhost, or Unix socket for gate/reverse proxy)
 	if s.cfg.ListenHTTP != "" {
+		ln, sockPath, err := listen(s.cfg.ListenHTTP)
+		if err != nil {
+			return fmt.Errorf("failed to listen for HTTP on %s: %w", s.cfg.ListenHTTP, err)
+		}
+		if sockPath != "" {
+			s.unixSockets = append(s.unixSockets, sockPath)
+		}
+
 		s.httpServer = &http.Server{
 			Addr:              s.cfg.ListenHTTP,
 			Handler:           handler,
@@ -81,8 +91,12 @@ func (s *Server) Start() error {
 		}
 
 		go func() {
-			log.Printf("[server] Starting HTTP server on http://%s (optimized for SSH tunnel)", s.cfg.ListenHTTP)
-			if err := s.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if sockPath != "" {
+				log.Printf("[server] Starting HTTP server on http+unix://%s", sockPath)
+			} else {
+				log.Printf("[server] Starting HTTP server on http://%s (optimized for SSH tunnel)", s.cfg.ListenHTTP)
+			}
+			if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errChan <- fmt.Errorf("http server error: %w", err)
 			}
 		}()
@@ -101,6 +115,7 @@ func (s *Server) Start() error {
 		if s.cfg.TLSCert != "" && s.cfg.TLSKey != "" {
 			tlsCert, err = tls.LoadX509KeyPair(s.cfg.TLSCert, s.cfg.TLSKey)
 			if err != nil {
+				s.closeUnixSockets()
 				return fmt.Errorf("failed to load TLS keypair: %w", err)
 			}
 			log.Printf("[server] Loaded TLS certificate from %s", s.cfg.TLSCert)
@@ -108,10 +123,12 @@ func (s *Server) Start() error {
 			log.Printf("[server] Generating ephemeral self-signed ECDSA certificate for HTTPS...")
 			certPEM, keyPEM, err := GenerateEphemeralCert()
 			if err != nil {
+				s.closeUnixSockets()
 				return fmt.Errorf("failed to generate ephemeral TLS cert: %w", err)
 			}
 			tlsCert, err = tls.X509KeyPair(certPEM, keyPEM)
 			if err != nil {
+				s.closeUnixSockets()
 				return fmt.Errorf("failed to parse ephemeral TLS cert: %w", err)
 			}
 			log.Printf("[server] Ephemeral self-signed TLS certificate ready")
@@ -120,6 +137,15 @@ func (s *Server) Start() error {
 		tlsConfig := &tls.Config{
 			Certificates: []tls.Certificate{tlsCert},
 			MinVersion:   tls.VersionTLS12,
+		}
+
+		ln, sockPath, err := listen(httpsAddr)
+		if err != nil {
+			s.closeUnixSockets()
+			return fmt.Errorf("failed to listen for HTTPS on %s: %w", httpsAddr, err)
+		}
+		if sockPath != "" {
+			s.unixSockets = append(s.unixSockets, sockPath)
 		}
 
 		s.httpsServer = &http.Server{
@@ -131,8 +157,12 @@ func (s *Server) Start() error {
 		}
 
 		go func() {
-			log.Printf("[server] Starting HTTPS server on https://%s", httpsAddr)
-			if err := s.httpsServer.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if sockPath != "" {
+				log.Printf("[server] Starting HTTPS server on https+unix://%s", sockPath)
+			} else {
+				log.Printf("[server] Starting HTTPS server on https://%s", httpsAddr)
+			}
+			if err := s.httpsServer.Serve(tls.NewListener(ln, tlsConfig)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errChan <- fmt.Errorf("https server error: %w", err)
 			}
 		}()
@@ -146,7 +176,7 @@ func (s *Server) Start() error {
 	}
 }
 
-// Stop gracefully shuts down active listeners.
+// Stop gracefully shuts down active listeners and removes any Unix socket files created.
 func (s *Server) Stop(ctx context.Context) error {
 	var firstErr error
 	if s.httpServer != nil {
@@ -159,7 +189,51 @@ func (s *Server) Stop(ctx context.Context) error {
 			firstErr = err
 		}
 	}
+	s.closeUnixSockets()
 	return firstErr
+}
+
+func (s *Server) closeUnixSockets() {
+	for _, sockPath := range s.unixSockets {
+		if err := os.Remove(sockPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("[server] Failed to remove Unix socket %s: %v", sockPath, err)
+		}
+	}
+	s.unixSockets = nil
+}
+
+// listen opens a TCP listener, or a Unix domain socket listener when addr starts with "unix:".
+// For Unix sockets, it ensures the parent directory exists, removes any stale socket file, and
+// restricts permissions to 0600 so only the owning user can connect.
+func listen(addr string) (net.Listener, string, error) {
+	if strings.HasPrefix(addr, "unix:") {
+		sockPath := strings.TrimPrefix(addr, "unix:")
+		if sockPath == "" {
+			return nil, "", errors.New("unix socket path cannot be empty")
+		}
+		if err := os.MkdirAll(filepath.Dir(sockPath), 0700); err != nil {
+			return nil, "", fmt.Errorf("failed to create socket directory: %w", err)
+		}
+		if err := os.Remove(sockPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, "", fmt.Errorf("failed to remove stale socket %s: %w", sockPath, err)
+		}
+		ln, err := net.Listen("unix", sockPath)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := os.Chmod(sockPath, 0600); err != nil {
+			_ = ln.Close()
+			_ = os.Remove(sockPath)
+			return nil, "", fmt.Errorf("failed to chmod socket %s: %w", sockPath, err)
+		}
+		return ln, sockPath, nil
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, "", err
+	}
+	return ln, "", nil
 }
 
 // spaFileServer returns an http.Handler that serves static files and falls back

@@ -8,11 +8,11 @@ authoritative list.
 
 | Flag | Env var | Default | Purpose |
 |---|---|---|---|
-| `-listen-http` | `LISTEN_HTTP` | `127.0.0.1:8080` | HTTP listen address |
-| `-listen-https` | `LISTEN_HTTPS` | - | Optional HTTPS listen address, e.g. `:8443` |
+| `-listen-http` | `LISTEN_HTTP` | `127.0.0.1:8080` | HTTP listen address (`host:port` or `unix:/path`) |
+| `-listen-https` | `LISTEN_HTTPS` | - | Optional HTTPS listen address (`host:port` or `unix:/path`), e.g. `:8443` |
 | `-tls-cert` / `-tls-key` | `TLS_CERT` / `TLS_KEY` | - | TLS certificate/key paths |
 | `-auto-tls` | `AUTO_TLS` | `false` | Generate a self-signed certificate if none is provided |
-| `-vnc-addr` | `VNC_ADDR` | `127.0.0.1:5901` | Target VNC server address |
+| `-vnc-addr` | `VNC_ADDR` | `127.0.0.1:5901` | Target VNC server address (`host:port` or `unix:/path`) |
 | `-native-geometry` | `NATIVE_GEOMETRY` | - | Resolution the desktop was launched at, e.g. `1280x720` |
 | `-enable-audio` | `ENABLE_AUDIO` | `true` | Enable the audio bridge |
 | `-pulse-spawn` | `PULSE_SPAWN` | `false` | Run an isolated audio daemon instead of using an existing one |

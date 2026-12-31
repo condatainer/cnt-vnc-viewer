@@ -14,8 +14,8 @@ import (
 // Config represents the runtime configuration for the web VNC client server.
 type Config struct {
 	// Web Server Networking
-	ListenHTTP  string // Default: 127.0.0.1:8080 (Prioritizing localhost HTTP for SSH forwarding)
-	ListenHTTPS string // Optional: e.g. ":8443" for external HTTPS
+	ListenHTTP  string // Default: 127.0.0.1:8080 (TCP "host:port" or "unix:/path/to/socket")
+	ListenHTTPS string // Optional: TCP "host:port" or "unix:/path/to/socket" for external HTTPS
 	TLSCert     string // Path to TLS certificate PEM
 	TLSKey      string // Path to TLS private key PEM
 	AutoTLS     bool   // Automatically generate ephemeral self-signed ECDSA certificate
@@ -84,8 +84,8 @@ func Load() (*Config, error) {
 	defaultDebug := getEnvBool("DEBUG", false)
 
 	// Define flags
-	flag.StringVar(&cfg.ListenHTTP, "listen-http", defaultHTTP, "Address to listen on for HTTP (prioritize localhost for SSH tunnels, e.g. 127.0.0.1:8080)")
-	flag.StringVar(&cfg.ListenHTTPS, "listen-https", defaultHTTPS, "Optional address to listen on for HTTPS (e.g. :8443)")
+	flag.StringVar(&cfg.ListenHTTP, "listen-http", defaultHTTP, "Address to listen on for HTTP (TCP 'host:port' or 'unix:/path')")
+	flag.StringVar(&cfg.ListenHTTPS, "listen-https", defaultHTTPS, "Optional address to listen on for HTTPS (TCP 'host:port' or 'unix:/path')")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", defaultTLSCert, "Path to TLS certificate file")
 	flag.StringVar(&cfg.TLSKey, "tls-key", defaultTLSKey, "Path to TLS private key file")
 	flag.BoolVar(&cfg.AutoTLS, "auto-tls", defaultAutoTLS, "Generate an ephemeral self-signed certificate if TLS cert is not provided")
@@ -220,6 +220,9 @@ func AutodetectPulseCookie() string {
 
 // ParseDisplayFromVNCAddr parses the display number from a VNC address like ":1", "127.0.0.1:5901", etc.
 func ParseDisplayFromVNCAddr(addr string) int {
+	if strings.HasPrefix(addr, "unix:") {
+		return 10
+	}
 	parts := strings.Split(addr, ":")
 	if len(parts) == 0 {
 		return 10
