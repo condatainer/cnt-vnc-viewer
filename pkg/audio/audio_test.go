@@ -1,7 +1,13 @@
 package audio
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/condatainer/cnt-vnc-viewer/pkg/config"
 )
@@ -114,4 +120,83 @@ func TestSpawnerPaths(t *testing.T) {
 
 	// Verify Stop on unstarted spawner doesn't panic
 	s2.Stop()
+}
+
+func TestSpawnerStartChmodsExistingDirAndDetectsEarlyExit(t *testing.T) {
+	binDir := t.TempDir()
+	pulseDir := filepath.Join(t.TempDir(), "pulse")
+	if err := os.MkdirAll(pulseDir, 0755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := os.Chmod(pulseDir, 0755); err != nil {
+		t.Fatalf("chmod failed: %v", err)
+	}
+
+	modeFile := filepath.Join(binDir, "mode.txt")
+	fakePA := filepath.Join(binDir, "pulseaudio")
+	script := "#!/bin/sh\nstat -c '%a' " + pulseDir + " > " + modeFile + "\nexit 1\n"
+	if err := os.WriteFile(fakePA, []byte(script), 0755); err != nil {
+		t.Fatalf("write fake pulseaudio failed: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	s := NewSpawner(":10", "unix:"+filepath.Join(pulseDir, "native"))
+	start := time.Now()
+	_, err := s.Start()
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatalf("expected error from early-exiting pulseaudio, got nil")
+	}
+	if elapsed >= 2*time.Second {
+		t.Errorf("expected fast failure on early exit, took %v", elapsed)
+	}
+
+	gotMode, readErr := os.ReadFile(modeFile)
+	if readErr != nil {
+		t.Fatalf("failed to read recorded dir mode: %v", readErr)
+	}
+	if strings.TrimSpace(string(gotMode)) != "700" {
+		t.Errorf("expected pre-existing pulse dir to be chmod 700, got %q", strings.TrimSpace(string(gotMode)))
+	}
+
+	if _, statErr := os.Stat(pulseDir); !os.IsNotExist(statErr) {
+		t.Errorf("expected pulse dir %s to be cleaned up after early exit, got err=%v", pulseDir, statErr)
+	}
+}
+
+func TestSpawnerStartTimeoutKillsProcess(t *testing.T) {
+	binDir := t.TempDir()
+	pulseDir := filepath.Join(t.TempDir(), "pulse")
+	pidFile := filepath.Join(binDir, "child.pid")
+	fakePA := filepath.Join(binDir, "pulseaudio")
+	script := "#!/bin/sh\necho $$ > " + pidFile + "\nexec sleep 30\n"
+	if err := os.WriteFile(fakePA, []byte(script), 0755); err != nil {
+		t.Fatalf("write fake pulseaudio failed: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	s := NewSpawner(":10", "unix:"+filepath.Join(pulseDir, "native"))
+	if _, err := s.Start(); err == nil {
+		s.Stop()
+		t.Fatalf("expected timeout error from pulseaudio not creating socket")
+	}
+
+	if _, statErr := os.Stat(pulseDir); !os.IsNotExist(statErr) {
+		t.Errorf("expected pulse dir %s to be removed after timeout, got err=%v", pulseDir, statErr)
+	}
+
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("failed to read fake pulseaudio pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("invalid pid %q: %v", string(data), err)
+	}
+	// Signal 0 checks whether the process still exists.
+	if err := syscall.Kill(pid, 0); err == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("expected timed-out pulseaudio process (pid %d) to be killed", pid)
+	}
 }

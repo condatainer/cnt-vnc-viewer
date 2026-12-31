@@ -23,6 +23,7 @@ type Spawner struct {
 	SocketPath string
 	ConfigFile string
 	cmd        *exec.Cmd
+	waitDone   chan error
 	started    bool
 }
 
@@ -59,6 +60,9 @@ func (s *Spawner) Start() (string, error) {
 
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {
 		return "", fmt.Errorf("failed to create pulse runtime directory %s: %w", s.Dir, err)
+	}
+	if err := os.Chmod(s.Dir, 0700); err != nil {
+		return "", fmt.Errorf("failed to secure pulse runtime directory %s: %w", s.Dir, err)
 	}
 
 	// Clean any previous socket or stale pid
@@ -117,30 +121,42 @@ set-default-sink Virtual_Speaker
 		return "", fmt.Errorf("failed to start pulseaudio: %w", err)
 	}
 	s.cmd = cmd
+	s.waitDone = make(chan error, 1)
+	s.started = true
+	go func() {
+		s.waitDone <- cmd.Wait()
+	}()
 
 	go pipeLogger("[pulse]", stderrPipe)
 	go pipeLogger("[pulse]", stdoutPipe)
 
-	// Wait up to 3 seconds for socket to appear
+	// Wait up to 3 seconds for socket to appear (or fail immediately if pulseaudio exits).
 	ready := false
-	for i := 0; i < 30; i++ {
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for !ready {
 		if fi, err := os.Stat(s.SocketPath); err == nil && (fi.Mode()&os.ModeSocket != 0 || fi.Mode().IsRegular()) {
 			ready = true
 			break
 		}
-		// Check if process died early
-		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-			return "", fmt.Errorf("pulseaudio exited prematurely with code %d", cmd.ProcessState.ExitCode())
+		select {
+		case err := <-s.waitDone:
+			s.started = false
+			_ = os.RemoveAll(s.Dir)
+			if err != nil {
+				return "", fmt.Errorf("pulseaudio exited prematurely: %w", err)
+			}
+			return "", fmt.Errorf("pulseaudio exited prematurely with code 0")
+		case <-deadline.C:
+			s.Stop()
+			return "", fmt.Errorf("pulseaudio socket %s did not initialize within 3s", s.SocketPath)
+		case <-ticker.C:
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 
-	if !ready {
-		s.Stop()
-		return "", fmt.Errorf("pulseaudio socket %s did not initialize within 3s", s.SocketPath)
-	}
-
-	s.started = true
 	serverAddr := "unix:" + s.SocketPath
 	_ = os.Setenv("PULSE_SERVER", serverAddr)
 	log.Printf("[audio] Headless virtual PulseAudio daemon active at %s (sink: Virtual_Speaker, PID: %d)", serverAddr, cmd.Process.Pid)
@@ -159,19 +175,13 @@ func (s *Spawner) Stop() {
 	// Graceful shutdown via SIGTERM
 	_ = s.cmd.Process.Signal(syscall.SIGTERM)
 
-	done := make(chan struct{})
-	go func() {
-		_ = s.cmd.Wait()
-		close(done)
-	}()
-
 	select {
-	case <-done:
+	case <-s.waitDone:
 		log.Printf("[audio] PulseAudio daemon (PID %d) cleanly stopped", pid)
 	case <-time.After(1500 * time.Millisecond):
 		log.Printf("[audio] Force killing PulseAudio daemon (PID %d)...", pid)
 		_ = s.cmd.Process.Kill()
-		<-done
+		<-s.waitDone
 	}
 
 	_ = os.RemoveAll(s.Dir)

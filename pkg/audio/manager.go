@@ -250,6 +250,7 @@ func (m *Manager) SetQuality(sampleRate, channels int) error {
 
 	if client != nil {
 		newStream, err := m.startRecordStream(client)
+		safeCloseRecord(oldStream)
 		if err != nil {
 			log.Printf("[audio] Failed to apply new audio quality (%dHz/%dch): %v", sampleRate, channels, err)
 			return err
@@ -257,7 +258,6 @@ func (m *Manager) SetQuality(sampleRate, channels int) error {
 		m.mu.Lock()
 		m.recStream = newStream
 		m.mu.Unlock()
-		safeCloseRecord(oldStream)
 	}
 
 	log.Printf("[audio] Audio quality changed to %dHz, %d channel(s), Opus @ %dbps", sampleRate, channels, opusBitrateFor(sampleRate, channels))
