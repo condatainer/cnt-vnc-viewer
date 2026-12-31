@@ -271,11 +271,6 @@ function initApp(): void {
     onPasswordRequired: (errorMessage?: string) => {
       return passwordModal.prompt(errorMessage);
     },
-    onBell: () => {
-      // Audio bell or subtle visual flash
-      viewportEl.style.opacity = '0.7';
-      setTimeout(() => (viewportEl.style.opacity = '1.0'), 50);
-    },
     onRenderStats: (stats: RenderDebugStats) => {
       if (renderDebugLine) {
         renderDebugLine.innerHTML = [
