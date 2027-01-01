@@ -29,7 +29,7 @@ index 4efd6f4..14ac234 100644
 +function detectChromiumMemoryCacheBug() {
 +    try {
 +        const brands = navigator.userAgentData && navigator.userAgentData.brands;
-+        if (brands) {
++        if (brands && brands.length > 0) {
 +            for (const b of brands) {
 +                if (/Chromium|Google Chrome|Microsoft Edge/.test(b.brand)) {
 +                    return inBugRange(parseInt(b.version, 10));
@@ -60,7 +60,7 @@ index 4efd6f4..14ac234 100644
          this._renderQ = [];  // queue drawing actions for in-oder rendering
          this._flushPromise = null;
  
-@@ -367,6 +414,32 @@ export default class Display {
+@@ -367,6 +414,35 @@ export default class Display {
              return;
          }
  
@@ -73,6 +73,7 @@ index 4efd6f4..14ac234 100644
 +            const action = {
 +                'type': 'bitmap',
 +                'bitmap': null,
++                'failed': false,
 +                'x': x,
 +                'y': y,
 +                'width': width,
@@ -84,6 +85,8 @@ index 4efd6f4..14ac234 100644
 +                this._scanRenderQ();
 +            }).catch((err) => {
 +                Log.Error("createImageBitmap decode failed: " + err);
++                action.failed = true;
++                this._scanRenderQ();
 +            });
 +
 +            this._renderQPush(action);
@@ -93,17 +96,22 @@ index 4efd6f4..14ac234 100644
          const img = new Image();
          img.src = "data: " + mime + ";base64," + Base64.encode(arr);
  
-@@ -512,6 +585,23 @@ export default class Display {
+@@ -512,6 +588,28 @@ export default class Display {
                  case 'blit':
                      this.blitImage(a.x, a.y, a.width, a.height, a.data, 0, true);
                      break;
 +                case 'bitmap':
++                    if (a.failed) {
++                        // Decode failed; drop this rect so the queue keeps moving.
++                        break;
++                    }
 +                    if (a.bitmap !== null) {
 +                        if (a.bitmap.width !== a.width || a.bitmap.height !== a.height) {
 +                            Log.Error("Decoded image has incorrect dimensions. Got " +
 +                                      a.bitmap.width + "x" + a.bitmap.height + ". Expected " +
 +                                      a.width + "x" + a.height + ".");
-+                            return;
++                            a.bitmap.close();
++                            break;
 +                        }
 +                        this.drawImage(a.bitmap, a.x, a.y);
 +                        a.bitmap.close();
