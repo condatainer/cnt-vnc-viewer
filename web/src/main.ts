@@ -223,8 +223,10 @@ function initApp(): void {
         // sync with - deliberately not shown at page load (see the clipboard-btn markup),
         // since a fresh page has no connection for it to mean anything yet.
         rail.setClipboardActive(config.clipboardSync);
+        rail.scheduleAutoHide(2000);
         audioClient.start().catch((err) => console.warn('[Audio start error]', err));
       } else if (state === 'disconnected' || state === 'error') {
+        rail.cancelAutoHide();
         audioClient.stop();
         // A wrong-password retry never reaches this branch (VncClient retries it directly -
         // see the securityfailure handler), so any 'disconnected'/'error' seen here is a

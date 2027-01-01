@@ -27,6 +27,8 @@ export class LeftRail {
   private collapseTab: HTMLElement;
 
   private isCollapsed: boolean = false;
+  private autoHideTimer: number | null = null;
+  private autoHideDismissed: boolean = false;
 
   constructor(container: HTMLElement, callbacks: LeftRailCallbacks) {
     this.container = container;
@@ -132,7 +134,38 @@ export class LeftRail {
       : 'Pan Mode: OFF — click-drag interacts with the remote desktop normally';
   }
 
+  public setCollapsed(collapsed: boolean): void {
+    this.isCollapsed = collapsed;
+    this.railBody.classList.toggle('collapsed', collapsed);
+    this.collapseTab.innerHTML = icon(collapsed ? 'chevron_right' : 'chevron_left');
+  }
+
+  public scheduleAutoHide(delayMs: number = 3000): void {
+    if (this.autoHideDismissed || this.isCollapsed || this.autoHideTimer !== null) return;
+    this.autoHideTimer = window.setTimeout(() => {
+      this.autoHideTimer = null;
+      this.autoHideDismissed = true;
+      this.setCollapsed(true);
+    }, delayMs);
+  }
+
+  public cancelAutoHide(): void {
+    if (this.autoHideTimer !== null) {
+      window.clearTimeout(this.autoHideTimer);
+      this.autoHideTimer = null;
+    }
+  }
+
+  private dismissAutoHide(): void {
+    this.cancelAutoHide();
+    this.autoHideDismissed = true;
+  }
+
   private bindEvents(): void {
+    // Any interaction with the rail cancels the startup auto-hide permanently.
+    this.railBody.addEventListener('pointerenter', () => this.dismissAutoHide());
+    this.railBody.addEventListener('pointerdown', () => this.dismissAutoHide());
+
     this.speakerBtn.addEventListener('click', () => this.callbacks.onToggleSpeaker());
     this.clipboardBtn.addEventListener('click', () => this.callbacks.onToggleClipboardDrawer());
     this.extraKeysBtn.addEventListener('click', () => this.callbacks.onToggleExtraKeys());
@@ -149,9 +182,8 @@ export class LeftRail {
     });
 
     this.collapseTab.addEventListener('click', () => {
-      this.isCollapsed = !this.isCollapsed;
-      this.railBody.classList.toggle('collapsed', this.isCollapsed);
-      this.collapseTab.innerHTML = icon(this.isCollapsed ? 'chevron_right' : 'chevron_left');
+      this.dismissAutoHide();
+      this.setCollapsed(!this.isCollapsed);
     });
   }
 }

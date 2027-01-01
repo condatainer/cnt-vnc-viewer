@@ -215,6 +215,8 @@ html, body {
 .rail-body.collapsed .rail-inner {
   box-shadow: none;
   visibility: hidden;
+  /* Keep visible during the 0.25s slide-out so it animates smoothly instead of popping away. */
+  transition: visibility 0s linear 0.25s;
 }
 
 .rail-inner {
