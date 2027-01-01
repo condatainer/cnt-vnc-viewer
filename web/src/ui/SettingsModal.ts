@@ -378,19 +378,35 @@ export class SettingsModal {
     });
 
     // DPI scale: slider (snaps to quarter-steps while dragging) and a number box next to it
-    // (freely typeable, any value in range) - kept in sync with each other both ways.
+    // (freely typeable, any value in range) - kept in sync live on 'input', but only applied
+    // to the session on 'change' (mouse release on slider; blur/Enter on number box) to avoid
+    // triggering a rescale/RandR flash on every intermediate value.
     const dpiSlider = this.container.querySelector('.dpi-slider') as HTMLInputElement;
     const dpiNumber = this.container.querySelector('.dpi-number') as HTMLInputElement;
     dpiSlider.value = this.config.dpiScale.toString();
     dpiNumber.value = this.config.dpiScale.toString();
     dpiSlider.addEventListener('input', () => {
       dpiNumber.value = dpiSlider.value;
-      this.callbacks.onDpiChange(parseFloat(dpiSlider.value));
+    });
+    dpiSlider.addEventListener('change', () => {
+      const v = parseFloat(dpiSlider.value);
+      dpiNumber.value = v.toString();
+      this.callbacks.onDpiChange(v);
     });
     dpiNumber.addEventListener('input', () => {
       const v = parseFloat(dpiNumber.value);
       if (isNaN(v)) return;
+      dpiSlider.value = Math.min(3, Math.max(0.5, v)).toString();
+    });
+    dpiNumber.addEventListener('change', () => {
+      const v = parseFloat(dpiNumber.value);
+      if (isNaN(v)) {
+        dpiNumber.value = this.config.dpiScale.toString();
+        dpiSlider.value = this.config.dpiScale.toString();
+        return;
+      }
       const clamped = Math.min(3, Math.max(0.5, v));
+      dpiNumber.value = clamped.toString();
       dpiSlider.value = clamped.toString();
       this.callbacks.onDpiChange(clamped);
     });
